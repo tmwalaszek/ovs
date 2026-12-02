@@ -159,7 +159,8 @@ struct db_config {
 
     /* Valid for SM_CLUSTERED or SM_RELAY. */
     long long int txn_history_time_max; /* Keep history entries younger than
-                                         * this many seconds. */
+                                         * this many seconds.  Zero disables
+                                         * the time based retention. */
 };
 
 /* Default value for 'txn_history_time_max', in seconds. */
@@ -1190,11 +1191,17 @@ open_db(struct server_config *server_config,
      * modes only. */
     ovsdb_txn_history_init(db->db, model == SM_RELAY || model == SM_CLUSTERED);
 
+    /* Read the database before enabling the time based retention.  All the
+     * transactions read from the storage get the current time as a timestamp,
+     * even though they may be much older, so with the retention enabled they
+     * would all look recent and stay in the history until the retention time
+     * passes, bloating it.  With the retention disabled, only a fixed number
+     * of the most recent ones is kept. */
+    read_db(server_config, db);
+
     if (model == SM_RELAY || model == SM_CLUSTERED) {
         ovsdb_txn_history_update(db->db, conf->txn_history_time_max * 1000);
     }
-
-    read_db(server_config, db);
 
     error = (db->db->name[0] == '_'
              ? ovsdb_error(NULL, "%s: names beginning with \"_\" are reserved",
@@ -2922,7 +2929,7 @@ db_config_to_json(const struct db_config *conf)
     }
 
     if (conf->txn_history_time_max != TXN_HISTORY_TIME_MAX_DEFAULT) {
-        json_object_put(json, "transaction-history-time-limit",
+        json_object_put(json, "transaction-history",
                         json_integer_create(conf->txn_history_time_max));
     }
 
@@ -3049,7 +3056,7 @@ remotes_from_json(struct shash *remotes, const struct json *json)
 static struct db_config *
 db_config_from_json(const char *name, const struct json *json)
 {
-    const struct json *model, *source, *sync_exclude, *backup, *txn_time_limit;
+    const struct json *model, *source, *sync_exclude, *backup, *txn_history;
     struct db_config *conf = xzalloc(sizeof *conf);
     struct ovsdb_parser parser;
     struct ovsdb_error *error;
@@ -3131,19 +3138,18 @@ db_config_from_json(const char *name, const struct json *json)
         }
     }
 
-    txn_time_limit = ovsdb_parser_member(&parser,
-                                         "transaction-history-time-limit",
-                                         OP_INTEGER | OP_OPTIONAL);
-    if (txn_time_limit) {
-        if (json_integer(txn_time_limit) < 0) {
+    txn_history = ovsdb_parser_member(&parser, "transaction-history",
+                                      OP_INTEGER | OP_OPTIONAL);
+    if (txn_history) {
+        if (json_integer(txn_history) < 0) {
             ovsdb_parser_raise_error(&parser,
-                "transaction-history-time-limit must not be negative");
-        } else if (json_integer(txn_time_limit) > INT_MAX) {
+                "transaction-history must not be negative");
+        } else if (json_integer(txn_history) > INT_MAX) {
             ovsdb_parser_raise_error(&parser,
-                "transaction-history-time-limit must not be greater than %d",
+                "transaction-history must not be greater than %d",
                 INT_MAX);
         } else {
-            conf->txn_history_time_max = json_integer(txn_time_limit);
+            conf->txn_history_time_max = json_integer(txn_history);
         }
     }
 

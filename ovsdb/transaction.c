@@ -39,6 +39,10 @@
 
 VLOG_DEFINE_THIS_MODULE(transaction);
 
+/* Number of the most recent transactions that are always kept in the
+ * transaction history, as long as it is not larger than the database. */
+#define TXN_HISTORY_N_MIN 100
+
 struct ovsdb_txn {
     struct ovsdb *db;
     struct ovs_list txn_tables; /* Contains "struct ovsdb_txn_table"s. */
@@ -1685,7 +1689,11 @@ ovsdb_txn_history_run(struct ovsdb *db)
      * the number of ovsdb atoms in history becomes less than the number of
      * atoms in the database, because it will be faster to just get a database
      * snapshot than re-constructing changes from the history that big.
-     * Entries older than 'txn_history_time_max' are removed as well.
+     *
+     * Within that limit, the last TXN_HISTORY_N_MIN transactions are always
+     * kept, and older ones are kept as long as they are younger than
+     * 'txn_history_time_max', unless it is zero.
+     *
      * Keeping at least one transaction to avoid sending UUID_ZERO as a last id
      * if all entries got removed due to the size limit. */
     long long int now = time_msec();
@@ -1694,10 +1702,16 @@ ovsdb_txn_history_run(struct ovsdb *db)
         struct ovsdb_txn_history_node *txn_h_node = CONTAINER_OF(
                 ovs_list_front(&db->txn_history),
                 struct ovsdb_txn_history_node, node);
-        bool expired = now - txn_h_node->timestamp > db->txn_history_time_max;
 
-        if (!expired && db->n_txn_history_atoms <= db->n_atoms) {
-            break;
+        if (db->n_txn_history_atoms <= db->n_atoms) {
+            long long int age = now - txn_h_node->timestamp;
+
+            if (db->n_txn_history <= TXN_HISTORY_N_MIN) {
+                break;
+            }
+            if (db->txn_history_time_max && age <= db->txn_history_time_max) {
+                break;
+            }
         }
 
         ovs_list_remove(&txn_h_node->node);

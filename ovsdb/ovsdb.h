@@ -110,7 +110,8 @@ struct ovsdb {
     /* History trasanctions for incremental monitor transfer. */
     bool need_txn_history;     /* Need to maintain history of transactions. */
     long long int txn_history_time_max; /* Keep entries younger than this
-                                         * many msec. */
+                                         * many msec.  Zero disables the
+                                         * time based retention. */
     unsigned int n_txn_history; /* Current number of history transactions. */
     unsigned int n_txn_history_atoms; /* Total number of atoms in history. */
     struct ovs_list txn_history; /* Contains "struct ovsdb_txn_history_node. */
